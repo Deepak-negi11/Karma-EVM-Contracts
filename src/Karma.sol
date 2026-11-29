@@ -2,6 +2,7 @@
 pragma solidity ^0.8.23;
 
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import { ReentrancyGuard } from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 import { IOracle } from "./interfaces/IOracle.sol";
@@ -23,16 +24,19 @@ interface ICoinReader {
 
 // Permissionless on-chain price-discovery oracle.
 //
-// Participants submit price observations weighted by the economic neutrality
-// of their bull/bear holdings. Equal economic exposure to up/down moves gives
-// maximum weight; one-sided holdings give zero weight. Older submissions decay
-// exponentially so the oracle tracks fresh consensus.
+// Participants lock bull/bear coins here and submit price observations weighted
+// by the economic neutrality of the locked coins. Unlocking removes the
+// submission, so the same coins never back two submissions at once. Equal
+// economic exposure to up/down moves gives maximum weight; one-sided holdings
+// give zero weight. Older submissions decay exponentially so the oracle tracks
+// fresh consensus.
 //
 // All configuration is immutable. The factory caches instances by
 // (pool, tau, minTotalBalance) so every consumer sharing a config key
 // gets the same oracle — no owner can change the rules after deployment.
 contract Karma is IOracle, IKarmaOracle, ReentrancyGuard {
     using PriceAverager for PriceAverager.State;
+    using SafeERC20 for IERC20;
 
     uint256 public constant DEFAULT_TAU = 124651;
     uint256 public constant DEFAULT_MIN_BALANCE = 100e18;
@@ -48,6 +52,8 @@ contract Karma is IOracle, IKarmaOracle, ReentrancyGuard {
     PriceAverager.State private _averager;
     uint256 public submissionCount;
     uint256 public firstSubmissionTime;
+    uint256 public lastSubmissionTime;
+    uint256 public activeSubmissions;
 
     struct Submission {
         uint256 price;
@@ -56,11 +62,14 @@ contract Karma is IOracle, IKarmaOracle, ReentrancyGuard {
     }
 
     mapping(address => Submission) public submissions;
+    mapping(address => uint256) private lockedBull;
+    mapping(address => uint256) private lockedBear;
 
     error ZeroPrice();
     error InsufficientBalance(uint256 totalBalance, uint256 minRequired);
     error ZeroWeight();
     error InvalidPool();
+    error InsufficientLocked();
 
     constructor(address _pool, uint256 _tau, uint256 _minTotalBalance, string memory desc) {
         if (_pool == address(0)) revert InvalidPool();
@@ -97,11 +106,61 @@ contract Karma is IOracle, IKarmaOracle, ReentrancyGuard {
         override(IOracle, IKarmaOracle)
         returns (uint256 timestamp)
     {
-        return uint256(_averager.lastUpdateTime);
+        return lastSubmissionTime;
     }
 
     function description() external view override(IOracle, IKarmaOracle) returns (string memory) {
         return _description;
+    }
+
+    // --- Locking ---
+
+    // Coins only give weight while they are locked here.
+    function lock(uint256 bullAmount, uint256 bearAmount) external override nonReentrant {
+        lockedBull[msg.sender] += bullAmount;
+        lockedBear[msg.sender] += bearAmount;
+        if (bullAmount > 0) {
+            IERC20(bullCoin).safeTransferFrom(msg.sender, address(this), bullAmount);
+        }
+        if (bearAmount > 0) {
+            IERC20(bearCoin).safeTransferFrom(msg.sender, address(this), bearAmount);
+        }
+        emit CoinsLocked(msg.sender, bullAmount, bearAmount);
+    }
+
+    // Unlocking removes the caller's submission, so the coins cannot back another one.
+    // The price can change this way, even to 0, without a new round or a new lastUpdated().
+    function unlock(uint256 bullAmount, uint256 bearAmount) external override nonReentrant {
+        if (bullAmount > lockedBull[msg.sender] || bearAmount > lockedBear[msg.sender]) {
+            revert InsufficientLocked();
+        }
+
+        Submission storage sub = submissions[msg.sender];
+        if (sub.timestamp > 0) {
+            _averager.removeContribution(sub.price, sub.weight, uint64(sub.timestamp), tau);
+            delete submissions[msg.sender];
+            // Rounding can leave a few wei behind. With no submissions left, clear them so they
+            // do not turn into a price.
+            if (--activeSubmissions == 0) {
+                _averager.weightedPrice = 0;
+                _averager.totalWeight = 0;
+            }
+        }
+
+        lockedBull[msg.sender] -= bullAmount;
+        lockedBear[msg.sender] -= bearAmount;
+        if (bullAmount > 0) IERC20(bullCoin).safeTransfer(msg.sender, bullAmount);
+        if (bearAmount > 0) IERC20(bearCoin).safeTransfer(msg.sender, bearAmount);
+        emit CoinsUnlocked(msg.sender, bullAmount, bearAmount);
+    }
+
+    function lockedBalances(address user)
+        external
+        view
+        override
+        returns (uint256 bullAmount, uint256 bearAmount)
+    {
+        return (lockedBull[user], lockedBear[user]);
     }
 
     // --- Price submission ---
@@ -109,8 +168,8 @@ contract Karma is IOracle, IKarmaOracle, ReentrancyGuard {
     function submitPrice(uint256 price) external override nonReentrant {
         if (price == 0) revert ZeroPrice();
 
-        uint256 bullBalance = IERC20(bullCoin).balanceOf(msg.sender);
-        uint256 bearBalance = IERC20(bearCoin).balanceOf(msg.sender);
+        uint256 bullBalance = lockedBull[msg.sender];
+        uint256 bearBalance = lockedBear[msg.sender];
 
         uint256 totalBalance = bullBalance + bearBalance;
         if (totalBalance < minTotalBalance) {
@@ -135,6 +194,8 @@ contract Karma is IOracle, IKarmaOracle, ReentrancyGuard {
             _averager.removeContribution(
                 prevSub.price, prevSub.weight, uint64(prevSub.timestamp), tau
             );
+        } else {
+            activeSubmissions++;
         }
 
         // Add new submission to the time-decayed averager.
@@ -144,6 +205,7 @@ contract Karma is IOracle, IKarmaOracle, ReentrancyGuard {
             Submission({ price: price, weight: weight, timestamp: block.timestamp });
 
         submissionCount++;
+        lastSubmissionTime = block.timestamp;
         if (submissionCount == 1) {
             firstSubmissionTime = block.timestamp;
         }
@@ -154,8 +216,8 @@ contract Karma is IOracle, IKarmaOracle, ReentrancyGuard {
     // --- Queries ---
 
     function getWeight(address user) external view override returns (uint256 weight) {
-        uint256 bullBalance = IERC20(bullCoin).balanceOf(user);
-        uint256 bearBalance = IERC20(bearCoin).balanceOf(user);
+        uint256 bullBalance = lockedBull[user];
+        uint256 bearBalance = lockedBear[user];
 
         uint256 bullPrice = ICoinReader(bullCoin).priceSell();
         uint256 bearPrice = ICoinReader(bearCoin).priceSell();
@@ -201,7 +263,7 @@ contract Karma is IOracle, IKarmaOracle, ReentrancyGuard {
         roundId = uint80(count);
         answer = int256(price);
         startedAt = firstSubmissionTime;
-        updatedAt = uint256(_averager.lastUpdateTime);
+        updatedAt = lastSubmissionTime;
         answeredInRound = uint80(count);
     }
 

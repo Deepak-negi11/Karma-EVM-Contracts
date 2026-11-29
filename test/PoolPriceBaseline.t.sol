@@ -37,6 +37,13 @@ contract PoolPriceBaselineTest is Test {
         // The source pool gives this contract a balanced position to submit Karma prices with.
         sourcePool = _createPool(address(new MockOracle(2_500e18)));
         karma = Karma(new KarmaAdapterFactory().createKarma(address(sourcePool), 0, 0, "Karma"));
+
+        // Karma only counts locked coins.
+        Coin sourceBull = sourcePool.bullCoin();
+        Coin sourceBear = sourcePool.bearCoin();
+        sourceBull.approve(address(karma), type(uint256).max);
+        sourceBear.approve(address(karma), type(uint256).max);
+        karma.lock(sourceBull.balanceOf(address(this)), sourceBear.balanceOf(address(this)));
     }
 
     function test_nonZeroOracleSetsPreviousPrice() public view {
