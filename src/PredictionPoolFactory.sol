@@ -117,6 +117,7 @@ contract PredictionPoolFactory {
 
     function _checkOracle(address oracle) internal view {
         if (oracle == address(0) || oracle.code.length == 0) revert InvalidOracle();
+        // slither-disable-next-line unused-return
         try IOracle(oracle).readValue() returns (uint256) { }
         catch {
             revert InvalidOracle();

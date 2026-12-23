@@ -566,4 +566,38 @@ contract MockFeed is IAggregatorV3 {
             vm.expectRevert(PredictionPool.FeeOnTransferNotSupported.selector);
             _createPoolWithToken(address(fotToken));
         }
+
+        error ReserveTransferFailed();
+
+        function test_rebalanceRevertsAndRollsBackPreviousPrice_toBull() public {
+            uint256 oldPrice = pool.previousPrice();
+            initialOracle.setValue(1.1e18);
+
+            vm.mockCallRevert(
+                address(bear),
+                abi.encodeWithSelector(Coin.transferReserveToOther.selector),
+                abi.encodeWithSelector(ReserveTransferFailed.selector)
+            );
+
+            vm.expectRevert(ReserveTransferFailed.selector);
+            pool.rebalance();
+
+            assertEq(pool.previousPrice(), oldPrice);
+        }
+
+        function test_rebalanceRevertsAndRollsBackPreviousPrice_toBear() public {
+            uint256 oldPrice = pool.previousPrice();
+            initialOracle.setValue(0.9e18);
+
+            vm.mockCallRevert(
+                address(bull),
+                abi.encodeWithSelector(Coin.transferReserveToOther.selector),
+                abi.encodeWithSelector(ReserveTransferFailed.selector)
+            );
+
+            vm.expectRevert(ReserveTransferFailed.selector);
+            pool.rebalance();
+
+            assertEq(pool.previousPrice(), oldPrice);
+        }
     }

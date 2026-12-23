@@ -194,6 +194,7 @@ contract PredictionPool is Ownable2Step {
 
         uint8 decimals_ = IERC20Metadata(address(baseToken)).decimals();
         uint256 scale = 10 ** (18 - decimals_);
+        // slither-disable-next-line divide-before-multiply
         bullCoin.mintInitialSupply(bullDeposit * scale);
         bearCoin.mintInitialSupply(bearDeposit * scale);
 
@@ -226,6 +227,7 @@ contract PredictionPool is Ownable2Step {
         uint256 bullBefore = baseToken.balanceOf(address(bullCoin));
         uint256 bearBefore = baseToken.balanceOf(address(bearCoin));
         uint256 totalReserves = bullBefore + bearBefore;
+        // slither-disable-next-line incorrect-equality
         if (totalReserves == 0) {
             previousPrice = newPrice;
             return;
@@ -234,13 +236,18 @@ contract PredictionPool is Ownable2Step {
         uint256 adjustedBull = Math.mulDiv(bullBefore, newPrice, oldPrice);
         uint256 adjustedBear = Math.mulDiv(bearBefore, oldPrice, newPrice);
         uint256 denominator = adjustedBull + adjustedBear;
+        // slither-disable-next-line incorrect-equality
         if (denominator == 0) return;
+
+        previousPrice = newPrice;
 
         uint256 bullTarget = Math.mulDiv(totalReserves, adjustedBull, denominator);
         // A side left with 0 reserve gets 0 from every later rebalance, so keep 1 wei.
+        // slither-disable-next-line incorrect-equality
         if (bullTarget == 0 && bullBefore > 0) bullTarget = 1;
+        // slither-disable-next-line incorrect-equality
         else if (bullTarget == totalReserves && bearBefore > 0) bullTarget = totalReserves - 1;
-        uint256 transferAmount;
+        uint256 transferAmount = 0;
         bool toBull = bullTarget > bullBefore;
         if (toBull) {
             transferAmount = bullTarget - bullBefore;
@@ -253,7 +260,6 @@ contract PredictionPool is Ownable2Step {
         uint256 percentChange = Math.mulDiv(
             newPrice > oldPrice ? newPrice - oldPrice : oldPrice - newPrice, 10_000, oldPrice
         );
-        previousPrice = newPrice;
 
         // Since baseToken is restricted to exact-transfer tokens, post-transfer reserves
         // match the arithmetic delta exactly without redundant external balanceOf staticcalls.
@@ -312,6 +318,7 @@ contract PredictionPool is Ownable2Step {
 
     function _checkOracle(address oracle_) internal view {
         if (oracle_ == address(0) || oracle_.code.length == 0) revert InvalidOracle();
+        // slither-disable-next-line unused-return
         try IOracle(oracle_).readValue() returns (uint256) { }
         catch {
             revert InvalidOracle();

@@ -137,12 +137,14 @@ contract Coin is ERC20, ReentrancyGuard {
 
     function priceBuy() public view returns (uint256) {
         uint256 supply = totalSupply();
+        // slither-disable-next-line incorrect-equality
         if (supply == 0) return DENOMINATOR;
         return _price(asset.balanceOf(address(this)), supply, _assetScale(), Math.Rounding.Ceil);
     }
 
     function priceSell() public view returns (uint256) {
         uint256 supply = totalSupply();
+        // slither-disable-next-line incorrect-equality
         if (supply == 0) return DENOMINATOR;
         return _price(asset.balanceOf(address(this)), supply, _assetScale(), Math.Rounding.Floor);
     }
@@ -177,6 +179,7 @@ contract Coin is ERC20, ReentrancyGuard {
         if (totalFees >= amountAsset) revert InvalidFeeConfiguration();
         uint256 amountAfterFees = amountAsset - totalFees;
         amountCoin = Math.mulDiv(amountAfterFees, DENOMINATOR * scale, price, Math.Rounding.Ceil);
+        // slither-disable-next-line incorrect-equality
         if (amountCoin == 0) revert ZeroAmount();
         if (otherCoin == address(0)) revert MissingOtherCoin();
 
@@ -227,6 +230,7 @@ contract Coin is ERC20, ReentrancyGuard {
             price = _price(reserveBefore, currentSupply, scale, Math.Rounding.Floor);
             amountBeforeFees = Math.mulDiv(amountCoin, price, DENOMINATOR) / scale;
         }
+        // slither-disable-next-line incorrect-equality
         if (amountBeforeFees == 0) revert ZeroAmount();
 
         (uint256 vaultAmount, uint256 devAmount, uint256 creatorAmount) =
@@ -290,6 +294,7 @@ contract Coin is ERC20, ReentrancyGuard {
     }
 
     function _tryPayFee(address receiver, uint256 amount) internal returns (uint256) {
+        // slither-disable-next-line incorrect-equality
         if (amount == 0 || !asset.trySafeTransfer(receiver, amount)) return 0;
         return amount;
     }
@@ -299,6 +304,7 @@ contract Coin is ERC20, ReentrancyGuard {
         pure
         returns (uint256)
     {
+        // slither-disable-next-line incorrect-equality
         if (supply == 0) return DENOMINATOR;
         return Math.mulDiv(reserve, DENOMINATOR * scale, supply, rounding);
     }
