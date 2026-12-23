@@ -235,9 +235,37 @@ contract KarmaLockedWeightTest is Test {
 
         _unlockAll(address(this));
 
-        assertEq(karma.lastUpdated(), submittedAt);
+        assertEq(karma.lastUpdated(), 0);
         (,,, uint256 updatedAt,) = karma.latestRoundData();
-        assertEq(updatedAt, submittedAt);
+        assertEq(updatedAt, 0);
+    }
+
+    function test_unlockingAnOlderSubmissionKeepsLastUpdated() public {
+        uint256 newest = karma.lastUpdated() + 1 days;
+        vm.warp(newest);
+        _lockAll(attacker);
+        vm.prank(attacker);
+        karma.submitPrice(1e18);
+        vm.warp(newest + 1 hours);
+
+        _unlockAll(address(this));
+
+        assertEq(karma.lastUpdated(), newest);
+    }
+
+    // A submit and unlock must not make the older price left look new.
+    function test_submitThenUnlockDoesNotRefreshAnOldPrice() public {
+        uint256 newest = karma.lastUpdated() + 30 days;
+        vm.warp(newest);
+        _lockAll(attacker);
+        vm.prank(attacker);
+        karma.submitPrice(1e18);
+
+        _unlockAll(attacker);
+
+        assertEq(karma.lastUpdated(), 0);
+        (,,, uint256 updatedAt,) = karma.latestRoundData();
+        assertEq(updatedAt, 0);
     }
 
     // Two small reporters push the price sums close to the uint256 limit.

@@ -129,7 +129,8 @@ contract Karma is IOracle, IKarmaOracle, ReentrancyGuard {
     }
 
     // Unlocking removes the caller's submission, so the coins cannot back another one.
-    // The price can change this way, even to 0, without a new round or a new lastUpdated().
+    // The price can change this way, even to 0, without a new round.
+    // Removing the newest submission sets lastUpdated() to 0, so the older price left reads as stale.
     function unlock(uint256 bullAmount, uint256 bearAmount) external override nonReentrant {
         if (bullAmount > lockedBull[msg.sender] || bearAmount > lockedBear[msg.sender]) {
             revert InsufficientLocked();
@@ -138,6 +139,7 @@ contract Karma is IOracle, IKarmaOracle, ReentrancyGuard {
         Submission storage sub = submissions[msg.sender];
         if (sub.timestamp > 0) {
             _averager.removeContribution(sub.price, sub.weight, uint64(sub.timestamp), tau);
+            if (sub.timestamp == lastSubmissionTime) lastSubmissionTime = 0;
             delete submissions[msg.sender];
             // Rounding can leave a few wei behind. With no submissions left, clear them so they
             // do not turn into a price.
