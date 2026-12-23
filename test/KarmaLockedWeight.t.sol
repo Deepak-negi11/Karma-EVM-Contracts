@@ -240,6 +240,28 @@ contract KarmaLockedWeightTest is Test {
         assertEq(updatedAt, submittedAt);
     }
 
+    // Two small reporters push the price sums close to the uint256 limit.
+    // Every holder must still get their coins back.
+    function test_hugePricesCannotBlockUnlock() public {
+        address first = _smallReporter("first");
+        address second = _smallReporter("second");
+        uint256 firstPrice = type(uint256).max / (karma.getWeight(first) + 5);
+        uint256 secondPrice = type(uint256).max / (karma.getWeight(second) + 5);
+        vm.prank(first);
+        karma.submitPrice(firstPrice);
+        // Refusing this price is fine. Only unlock must keep working.
+        vm.prank(second);
+        try karma.submitPrice(secondPrice) { } catch { }
+        vm.warp(karma.lastUpdated() + 1);
+
+        _unlockAll(address(this));
+        _unlockAll(first);
+        _unlockAll(second);
+
+        assertEq(bull.balanceOf(address(karma)), 0);
+        assertEq(bear.balanceOf(address(karma)), 0);
+    }
+
     // Each address locks the same coins and submits. Moving them on unlocks them first.
     // The last address keeps its coins locked and is returned.
     function _submitThroughAddresses(uint256 count, uint256 price)
@@ -290,6 +312,14 @@ contract KarmaLockedWeightTest is Test {
         (uint256 bullAmount, uint256 bearAmount) = karma.lockedBalances(who);
         vm.prank(who);
         karma.unlock(bullAmount, bearAmount);
+    }
+
+    // Enough bull to pass the minimum balance but almost no bear, so the weight is tiny.
+    function _smallReporter(string memory label) private returns (address who) {
+        who = makeAddr(label);
+        _buy(who, bull, 105e18);
+        _buy(who, bear, 100);
+        _lockAll(who);
     }
 
     function _hop(string memory label, uint256 i) private returns (address) {

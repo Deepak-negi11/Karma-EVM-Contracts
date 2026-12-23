@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AEL
 pragma solidity ^0.8.23;
 
+import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { WadExp } from "./WadExp.sol";
 
 // Time-decayed weighted price averaging for Karma.
@@ -63,8 +64,9 @@ library PriceAverager {
         uint256 elapsed = block.timestamp - uint256(self.lastUpdateTime);
         if (elapsed > 0) {
             uint256 factor = _decayFactor(elapsed, tau);
-            self.weightedPrice = (self.weightedPrice * factor) / WAD;
-            self.totalWeight = (self.totalWeight * factor) / WAD;
+            // mulDiv cannot overflow, so a large accumulator never blocks a removal.
+            self.weightedPrice = Math.mulDiv(self.weightedPrice, factor, WAD);
+            self.totalWeight = Math.mulDiv(self.totalWeight, factor, WAD);
             self.lastUpdateTime = uint64(block.timestamp);
         }
 
@@ -72,8 +74,8 @@ library PriceAverager {
         uint256 dt = block.timestamp - uint256(prevTimestamp);
         uint256 decay = _decayFactor(dt, tau);
         uint256 prevWeightedPrice = (prevPrice * prevWeight) / WAD;
-        uint256 decayedPrice = (prevWeightedPrice * decay) / WAD;
-        uint256 decayedWeight = (prevWeight * decay) / WAD;
+        uint256 decayedPrice = Math.mulDiv(prevWeightedPrice, decay, WAD);
+        uint256 decayedWeight = Math.mulDiv(prevWeight, decay, WAD);
 
         // Subtract; clamp at zero to avoid underflow from rounding.
         if (self.totalWeight <= decayedWeight) {
